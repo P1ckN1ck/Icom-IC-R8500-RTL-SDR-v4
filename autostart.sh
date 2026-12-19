@@ -1,33 +1,55 @@
 #!/usr/bin/env bash
-# Скрипт автозапуска станции мониторинга для Debian Linux
-# 1. Выдерживает паузу для инициализации USB (RTL-SDR V4 и CI-V адаптер) и аудиосервера
-# 2. Запускает синхронизацию Icom IC-R8500 (rigctld)
-# 3. Запускает SDR++
+set -u
 
-DELAY=3
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-LOG_FILE="$HOME/.config/sdrpp/autostart.log"
+RIG_HOST="127.0.0.1"
+RIG_PORT="4532"
+SERIAL_DEV="/dev/ttyUSB0"
+BAUD="9600"
+RIG_MODEL="3042"
 
-# Ждём инициализации оборудования и графической сессии
-sleep "$DELAY"
+RIG_PID=""
 
-# Создаём директорию для логов, если её нет
-mkdir -p "$(dirname "$LOG_FILE")"
+cleanup() {
+    if [[ -n "$RIG_PID" ]] && kill -0 "$RIG_PID" 2>/dev/null; then
+        echo "Останавливаю rigctld (PID $RIG_PID)..."
+        kill "$RIG_PID" 2>/dev/null || true
+        wait "$RIG_PID" 2>/dev/null || true
+    fi
+}
+trap cleanup EXIT INT TERM
 
-# 1. Запуск скрипта синхронизации Icom IC-R8500 (rigctld)
-if [ -x "$SCRIPT_DIR/icom_sync.sh" ]; then
-    echo "$(date '+%Y-%m-%d %H:%M:%S') - Запуск синхронизации Icom IC-R8500..." >> "$LOG_FILE"
-    "$SCRIPT_DIR/icom_sync.sh"
-    sleep 1
+port_open() {
+    (echo >/dev/tcp/"$RIG_HOST"/"$RIG_PORT") >/dev/null 2>&1
+}
+
+if port_open; then
+    echo "rigctld уже запущен на ${RIG_HOST}:${RIG_PORT}."
 else
-    echo "$(date '+%Y-%m-%d %H:%M:%S') - Предупреждение: icom_sync.sh не найден или не исполняемый." >> "$LOG_FILE"
+    if [[ ! -e "$SERIAL_DEV" ]]; then
+        echo "Ошибка: устройство $SERIAL_DEV не найдено. Проверьте RS-232C/USB адаптер." >&2
+        exit 1
+    fi
+
+    echo "Запуск rigctld для IC-R8500 (модель $RIG_MODEL)..."
+    rigctld -m "$RIG_MODEL" -r "$SERIAL_DEV" -s "$BAUD" -T "$RIG_HOST" -t "$RIG_PORT" &
+    RIG_PID=$!
+
+    for _ in {1..25}; do
+        if ! kill -0 "$RIG_PID" 2>/dev/null; then
+            echo "Ошибка: rigctld завершился сразу после запуска." >&2
+            exit 1
+        fi
+        if port_open; then
+            break
+        fi
+        sleep 0.2
+    done
+
+    if ! port_open; then
+        echo "Ошибка: порт ${RIG_HOST}:${RIG_PORT} не открылся вовремя." >&2
+        exit 1
+    fi
 fi
 
-# 2. Проверка и запуск SDR++
-if pgrep -x "sdrpp" > /dev/null; then
-    echo "$(date '+%Y-%m-%d %H:%M:%S') - SDR++ уже запущен." >> "$LOG_FILE"
-    exit 0
-fi
-
-echo "$(date '+%Y-%m-%d %H:%M:%S') - Запуск SDR++..." >> "$LOG_FILE"
-nohup sdrpp >> "$LOG_FILE" 2>&1 &
+echo "Запуск SDR++..."
+sdrpp --autostart
