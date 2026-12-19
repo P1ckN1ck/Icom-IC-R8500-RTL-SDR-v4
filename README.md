@@ -77,7 +77,7 @@
 Установите Hamlib (если ещё не установлен) и сделайте скрипты исполняемыми:
 ```bash
 sudo apt install libhamlib-utils
-chmod +x autostart.sh icom_sync.sh digital_decoder.sh
+chmod +x autostart.sh digital_decoder.sh
 ```
 
 1. **`icom_sync.sh`** — запускает сервер `rigctld` для **Icom IC-R8500** (CI-V адрес `0x4A`, `/dev/ttyUSB0`, `9600` бод) на порту `127.0.0.1:4532` для синхронизации с модулем *Rigctl Client* в `SDR++`.
